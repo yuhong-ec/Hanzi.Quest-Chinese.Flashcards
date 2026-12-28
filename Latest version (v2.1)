@@ -1,16 +1,177 @@
 import customtkinter as ctk
 from random import randint
+from supabase import create_client
 import winsound
 import threading
 import time
+import keyring
+import json
 
+SUPABASE_URL = "https://erjankulmwsoqhandunn.supabase.co"
+SUPABASE_KEY = "sb_publishable_IEpnxCb5Q6XGAULk7CLejQ_YJRJK-ey"
+
+supabase = create_client(
+    SUPABASE_URL,
+    SUPABASE_KEY
+)
+
+APP_NAME = "ChineseFlashcards"
+SESSION_NAME = "saved_session"
+
+
+def save_session(session):
+    if session is None:
+        return
+
+    session_data = {
+        "access_token": session.access_token,
+        "refresh_token": session.refresh_token
+    }
+
+    keyring.set_password(
+        APP_NAME,
+        SESSION_NAME,
+        json.dumps(session_data)
+    )
+
+def restore_session():
+    global current_user, current_user_id
+
+    try:
+        saved = keyring.get_password(
+            APP_NAME,
+            SESSION_NAME
+        )
+
+        if not saved:
+            return False
+
+        session_data = json.loads(saved)
+
+        response = supabase.auth.set_session(
+            session_data["access_token"],
+            session_data["refresh_token"]
+        )
+
+        if response.session is None or response.user is None:
+            return False
+
+        current_user = response.user.email
+        current_user_id = response.user.id
+
+        save_session(response.session)
+
+        return True
+
+    except Exception as error:
+        print("Session restoration error:", error)
+        return False
+    
+
+def online_signup(email,password):
+    response = supabase.auth.sign_up({
+        "email": email,
+        "password": password
+    })
+        
+    return response
+
+def online_login(email, password):
+    response = supabase.auth.sign_in_with_password({
+        "email": email,
+        "password": password
+    })
+    
+    return response
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
 
+
 root = ctk.CTk()
-root.title('Yuhong Chen-Chinese Language Flashcards')
+root.title("HanziQuest | Learn Chinese")
 root.iconbitmap()
-root.geometry("900x700")
+root.geometry("1100x800")
+root.minsize(900, 700)
+
+# LOADING SCREEN
+
+loading_frame = ctk.CTkFrame(
+    root,
+    fg_color="#101820",
+    corner_radius=0
+)
+
+loading_frame.place(
+    relx=0,
+    rely=0,
+    relwidth=1,
+    relheight=1
+)
+
+# DRAGON
+
+dragon_label = ctk.CTkLabel(
+    loading_frame,
+    text="🐉",
+    font=("Segoe UI Emoji", 70),
+    fg_color="transparent",
+    bg_color="#101820",
+    width=80,
+    height=80
+)
+
+dragon_label.place(
+    relx=0.95,
+    rely=0.30,
+    anchor="center"
+)
+
+# APP NAME
+
+loading_title = ctk.CTkLabel(
+    loading_frame,
+    text="",
+    font=("Segoe UI", 48, "bold"),
+    text_color="#FFD700"
+)
+
+loading_title.place(
+    relx=0.62,
+    rely=0.52,
+    anchor="e"
+)
+
+# TAGLINE
+
+loading_tagline = ctk.CTkLabel(
+    loading_frame,
+    text="",
+    font=("Segoe UI", 18),
+    text_color="lightgray"
+)
+
+loading_tagline.place(
+    relx=0.5,
+    rely=0.62,
+    anchor="center"
+)
+
+# PROGRESS BAR
+
+loading_bar = ctk.CTkProgressBar(
+    loading_frame,
+    width=350,
+    height=12,
+    progress_color="#FFD700"
+)
+
+loading_bar.place(
+    relx=0.5,
+    rely=0.72,
+    anchor="center"
+)
+
+loading_bar.set(0)
 
 main_frame = ctk.CTkFrame(
     root,
@@ -26,21 +187,59 @@ main_frame.pack(
 
 title_label =ctk.CTkLabel(
     main_frame,
-    text="Chinese Flashcards",
+    text="HanziQuest | Learn Chinese",
     font=("Segoe UI", 40, "bold")
     )
 title_label.pack(pady=(20, 10))
 
 subtitle = ctk.CTkLabel(
     main_frame,
-    text="Translate the Chinese word into English",
+    text="Learn Chinese. Level Up. Compete.",
     font=("Segoe UI", 14),
     text_color="lightgray"
     )
 
 subtitle.pack(pady=(0, 5))
 
+shortcuts_label = ctk.CTkLabel(
+    main_frame,
+    text="⌨️ Enter: Check  |  Ctrl+N: Next  |  Ctrl+H: Hint",
+    font=("Segoe UI", 12),
+    text_color="#AAAAAA"
+)
 
+shortcuts_label.pack(pady=(0, 5))
+
+nav_frame = ctk.CTkFrame(
+    main_frame,
+    fg_color="transparent"
+)
+
+nav_frame.pack(pady=10)
+
+profile_button = ctk.CTkButton(
+    nav_frame,
+    text="👤 My Profile",
+    command=lambda: show_profile(),
+    width=150
+)
+profile_button.pack(side="left", padx=10)
+
+leaderboard_button = ctk.CTkButton(
+    nav_frame,
+    text="🏆 Leaderboard",
+    command=lambda: show_leaderboard(),
+    width=150
+)
+leaderboard_button.pack(side="left", padx=10)
+
+friends_button = ctk.CTkButton(
+    nav_frame,
+    text="👥 Friends",
+    command=lambda: show_friends(),
+    width=150
+)
+friends_button.pack(side="left", padx=10)
 
 stats_frame = ctk.CTkFrame(main_frame)
 stats_frame.pack(pady=5)
@@ -174,6 +373,8 @@ score = 0
 attempts = 0
 answered=False
 sound_enabled = True
+xp = 0
+current_user_id= None
 
 streak= 0
 streak_label =ctk.CTkLabel(
@@ -198,8 +399,64 @@ def next():
     global random_word
     random_word = randint(0, count-1)
     chinese_word.configure(text=word[random_word][1])
+    my_entry.focus_set()
 
+animating = False
 
+def swipe_card():
+    global animating
+    
+    if animating:
+        return
+    
+    animating = True
+    
+    steps = 20
+    duration = 30
+
+    def slide_out(step=0):
+        if step <= steps:
+            x = 0.5 - (1.7 * step / steps)
+
+            flashcard_frame.place_configure(
+                relx=x
+            )
+
+            root.after(
+                duration,
+                lambda: slide_out(step + 1)
+            )
+        else:
+            next()
+
+            flashcard_frame.place_configure(
+                relx=1.7
+            )
+
+            slide_in()
+
+    def slide_in(step=0):
+        global animating
+
+        if step <= steps:
+            x = 1.7 - (1.2 * step / steps)
+
+            flashcard_frame.place_configure(
+                relx=x
+            )
+
+            root.after(
+                duration,
+                lambda: slide_in(step + 1)
+            )
+        else:
+            flashcard_frame.place_configure(
+                relx=0.5
+            )
+
+            animating = False
+
+    slide_out()
 
 def flash_success():
     colors = [
@@ -299,9 +556,77 @@ sound_button = ctk.CTkButton(
 
 sound_button.pack(pady=5)
 
+def save_progress():
+    if current_user_id is None:
+        return
+
+    try:
+        supabase.table("user_progress").upsert({
+            "user_id": current_user_id,
+            "xp": xp,
+            "score": score,
+            "attempts": attempts,
+            "streak": streak
+        }, on_conflict="user_id").execute()
+
+        print("Progress saved successfully!")
+
+    except Exception as error:
+        print("Could not save progress:", error)
+        
+def load_progress():
+    global xp, score, attempts, streak
+
+    if current_user_id is None:
+        return
+
+    try:
+        response = (
+            supabase.table("user_progress")
+            .select("*")
+            .eq("user_id", current_user_id)
+            .execute()
+        )
+
+        if response.data:
+            data = response.data[0]
+
+            xp = data["xp"]
+            score = data["score"]
+            attempts = data["attempts"]
+            streak = data["streak"]
+        else:
+            xp = 0
+            score = 0
+            attempts = 0
+            streak = 0
+
+        percentage = (
+            round((score / attempts) * 100)
+            if attempts > 0 else 0
+        )
+
+        score_label.configure(
+            text=f"Score: {score}/{attempts} ({percentage}%)"
+        )
+
+        streak_label.configure(
+            text=f"🔥 Streak: {streak}"
+        )
+
+        progress_bar.set(
+            score / attempts if attempts > 0 else 0
+        )
+
+        print("Progress loaded!")
+
+    except Exception as error:
+        print("Could not load progress:", error)
+
 def answer():
-    global score, attempts, answered
-    if answered:
+    global score, attempts, answered, streak, xp
+    
+    if answered or animating:
         return
     
     attempts+= 1
@@ -309,6 +634,12 @@ def answer():
     
     if my_entry.get().capitalize() == word[random_word][0]:
         score+=1
+        streak+=1
+        streak_label.configure(
+            text=f"🔥 Streak: {streak}"
+        )
+        xp+=10
+        
         flash_success()
         play_correct_sound()
         
@@ -330,8 +661,12 @@ def answer():
 )
     
     
-        root.after(1500, next)
+        root.after(1000, swipe_card)
     else:
+        streak=0
+        streak_label.configure(
+            text="🔥 Streak: 0"
+        )
         answer_label.configure(text="")
         flash_incorrect()
         play_incorrect_sound()
@@ -348,7 +683,7 @@ def answer():
                 text_color="orange",
             )
 )
-        root.after(2000, next)
+        root.after(1500, swipe_card)
         
  
                 
@@ -359,6 +694,7 @@ def answer():
         text=f"Score : {score}/{attempts} ({percentage}%)"
         )
     animate_progress(score / attempts)
+    save_progress()
     
 hinter=""
 hint_count=0
@@ -379,17 +715,35 @@ def hint():
             text_color="lightblue"
         )
         
-flashcard_frame = ctk.CTkFrame(
+
+
+flashcard_area = ctk.CTkFrame(
     main_frame,
+    height=180,
+    fg_color="transparent"
+)
+
+flashcard_area.pack(
+    pady=8,
+    padx=30,
+    fill="x"
+)
+
+flashcard_area.pack_propagate(False)
+
+flashcard_frame = ctk.CTkFrame(
+    flashcard_area,
     corner_radius = 20,
     border_width=2,
     border_color="#444444"
 )
 
-flashcard_frame.pack(
-    pady=8,
-    padx=30,
-    fill="x"
+flashcard_frame.place(
+    relx=0.5,
+    rely=0.5,
+    relwidth=1,
+    relheight=1,
+    anchor="center"
 )
         
 chinese_word = ctk.CTkLabel(
@@ -457,11 +811,834 @@ hint_button = ctk.CTkButton(
     height=40
     )
 hint_button.grid(row=0, column=2, padx=20)
-                 
-
-
-root.bind("<Return>", lambda event:
-          answer())
 
 next()
+
+auth_frame = ctk.CTkFrame(
+    root,
+    fg_color="#181818",
+    corner_radius=0
+)
+
+profile_frame = ctk.CTkFrame(
+    root,
+    fg_color="#181818",
+    corner_radius=0)
+
+def close_profile():
+    profile_frame.place_forget()
+    
+back_button = ctk.CTkButton(
+    profile_frame,
+    text="← Back",
+    command=close_profile,
+    width=110,
+    height=35,
+    corner_radius=10,
+    fg_color="#444444",
+    hover_color="#555555"
+)
+
+back_button.place(
+    x=20,
+    y=20
+)
+    
+profile_card = ctk.CTkScrollableFrame(
+    profile_frame,
+    width=450,
+    height=500,
+    corner_radius=20
+)
+
+profile_card.place(
+    relx=0.5,
+    rely=0.5,
+    anchor="center"
+)
+
+ctk.CTkLabel(
+    profile_card,
+    text="👤 My Profile",
+    font=("Segoe UI", 32, "bold")
+).pack(pady=(35, 20))
+
+username_entry = ctk.CTkEntry(
+    profile_card,
+    placeholder_text="Choose a username",
+    width=250,
+    height=40
+)
+
+username_entry.pack(pady=5)
+
+username_status = ctk.CTkLabel(
+    profile_card,
+    text="",
+    font=("Segoe UI", 12)
+)
+
+username_status.pack(pady=5)
+
+ctk.CTkButton(
+    profile_card,
+    text="Save Username",
+    command=lambda: save_username(),
+    width=200
+).pack(pady=5)
+
+profile_email = ctk.CTkLabel(
+    profile_card,
+    text="",
+    font=("Segoe UI", 16)
+)
+profile_email.pack(pady=10)
+
+
+profile_score = ctk.CTkLabel(
+    profile_card,
+    text="",
+    font=("Segoe UI", 18)
+)
+profile_score.pack(pady=10)
+
+profile_level=ctk.CTkLabel(
+    profile_card,
+    text="⭐ Level 1",
+    font=("Segoe UI", 24, "bold"),
+    text_color="#FFD700"
+)
+
+profile_level.pack(pady=10)
+
+profile_xp = ctk.CTkLabel(
+    profile_card,
+    text="⚡ XP: 0/100",
+    font=("Segoe UI", 16)
+)
+
+profile_xp.pack(pady=5)
+
+
+xp_bar = ctk.CTkProgressBar(
+    profile_card,
+    width=300,
+    height=15,
+    progress_color="#FFD700"
+)
+
+xp_bar.pack(pady=10)
+xp_bar.set(0)
+
+achievement_label = ctk.CTkLabel(
+    profile_card,
+    text="🎖️ Achievements",
+    font=("Segoe UI", 20, "bold")
+)
+
+achievement_label.pack(pady=(20, 5))
+
+
+achievements = ctk.CTkLabel(
+    profile_card,
+    text="🔒 No achievements yet",
+    font=("Segoe UI", 14)
+)
+
+achievements.pack(pady=5)
+
+profile_accuracy = ctk.CTkLabel(
+    profile_card,
+    text="",
+    font=("Segoe UI", 18)
+)
+profile_accuracy.pack(pady=10)
+
+
+profile_streak = ctk.CTkLabel(
+    profile_card,
+    text="",
+    font=("Segoe UI", 18)
+)
+profile_streak.pack(pady=10)
+
+
+def clear_screen():
+    for widget in auth_frame.winfo_children():
+        widget.destroy()
+
+
+def open_flashcards():
+    auth_frame.place_forget()
+
+    root.bind("<Return>", lambda event: answer())
+
+    root.bind("<Control-n>", lambda event: next())
+
+    root.bind("<Control-h>", lambda event: hint())
+
+    my_entry.focus_set()
+
+def get_leaderboard():
+    try:
+        response = (
+            supabase.table("user_progress")
+            .select("user_id, xp")
+            .order("xp", desc=True)
+            .limit(10)
+            .execute()
+        )
+
+        return response.data
+
+    except Exception as error:
+        print("Leaderboard error:", error)
+        return []
+
+def load_username():
+    if current_user_id is None:
+        return
+
+    try:
+        response = (
+            supabase.table("player_profiles")
+            .select("username")
+            .eq("user_id", current_user_id)
+            .execute()
+        )
+
+        if response.data:
+            username = response.data[0]["username"]
+
+            username_entry.delete(0, "end")
+            username_entry.insert(0, username)
+
+            username_status.configure(
+                text=f"👤 Username: {username}",
+                text_color="lightgreen"
+            )
+
+    except Exception as error:
+        print("Username load error:", error)
+
+def save_username():
+    global current_user_id
+
+    if current_user_id is None:
+        print("ERROR: No user logged in!")
+        return
+
+    username = username_entry.get().strip()
+
+    if len(username) < 3:
+        username_status.configure(
+            text="Username must be at least 3 characters!",
+            text_color="tomato"
+        )
+        return
+
+    try:
+        response = supabase.table("player_profiles").upsert({
+            "user_id": current_user_id,
+            "username": username
+        }, on_conflict="user_id").execute()
+
+        username_status.configure(
+            text="✅ Username saved successfully!",
+            text_color="lightgreen"
+        )
+
+        print("Saved username:", username)
+
+    except Exception as error:
+        username_status.configure(
+            text=f"Error: {error}",
+            text_color="tomato"
+        )
+
+        print("Username save error:", error)
+
+def show_profile():
+    profile_frame.place(
+        relx=0,
+        rely=0,
+        relwidth=1,
+        relheight=1
+    )
+
+    profile_frame.lift()
+    load_username()
+    
+    profile_email.configure(
+        text=f"📧 {current_user}"
+    )
+
+    percentage = round(
+        (score / attempts) * 100
+    ) if attempts > 0 else 0
+
+    profile_score.configure(
+        text=f"🏆 Score: {score}/{attempts}"
+    )
+    
+    level = (xp // 100) + 1
+    current_xp = xp % 100
+    
+    profile_level.configure(
+        text=f"⭐ Level {level}"
+    )
+
+    profile_xp.configure(
+        text=f"⚡ XP: {current_xp}/100"
+    )
+
+    xp_bar.set(current_xp / 100)
+    
+    unlocked = []
+
+    if score >= 1:
+        unlocked.append("🥉 First Correct Answer")
+
+    if score >= 10:
+        unlocked.append("🥈 10 Correct Answers")
+
+    if score >= 50:
+        unlocked.append("🥇 50 Correct Answers")
+
+    if unlocked:
+        achievements.configure(
+            text="\n".join(unlocked)
+        )
+    else:
+        achievements.configure(
+            text="🔒 No achievements yet"
+        )
+
+    profile_accuracy.configure(
+        text=f"📊 Accuracy: {percentage}%"
+    )
+
+    profile_streak.configure(
+        text=f"🔥 Streak: {streak}"
+    )
+
+def logout():
+    global current_user, current_user_id
+
+    try:
+        supabase.auth.sign_out()
+    except Exception as error:
+        print("Supabase logout error:", error)
+        
+
+    try:
+        keyring.delete_password(
+            APP_NAME,
+            SESSION_NAME
+        )
+    except keyring.errors.PasswordDeleteError:
+        pass
+    except Exception as error:
+        print("Could not remove saved login:", error)
+
+    current_user = None
+    current_user_id = None
+
+    profile_frame.place_forget()
+
+    show_login()
+    
+logout_button = ctk.CTkButton(
+    profile_frame,
+    text="Log Out",
+    command=logout,
+    width=110,
+    height=35,
+    corner_radius=10,
+    fg_color="#AA3333",
+    hover_color="#882222"
+)
+
+logout_button.place(
+    relx=1.0,
+    x=-20,
+    y=20,
+    anchor="ne"
+)
+    
+def show_friends():
+    friends_window = ctk.CTkToplevel(root)
+
+    friends_window.title("👥 Friends")
+    friends_window.geometry("500x600")
+
+    ctk.CTkLabel(
+        friends_window,
+        text="👥 My Friends",
+        font=("Segoe UI", 28, "bold")
+    ).pack(pady=20)
+
+    friend_entry = ctk.CTkEntry(
+        friends_window,
+        placeholder_text="Enter friend's username",
+        width=300,
+        height=40
+    )
+
+    friend_entry.pack(pady=10)
+
+    def send_request():
+        username = friend_entry.get().strip()
+
+        if not username:
+            return
+
+        try:
+            response = (
+                supabase.table("player_profiles")
+                .select("user_id")
+                .eq("username", username)
+                .execute()
+            )
+
+            if not response.data:
+                print("User not found!")
+                return
+
+            friend_id = response.data[0]["user_id"]
+
+            if friend_id == current_user_id:
+                print("You cannot add yourself!")
+                return
+
+            supabase.table("friend_requests").insert({
+                "sender_id": current_user_id,
+                "receiver_id": friend_id
+            }).execute()
+
+            print("Friend request sent!")
+
+        except Exception as error:
+            print("Friend request error:", error)
+
+    ctk.CTkButton(
+        friends_window,
+        text="Send Friend Request",
+        command=send_request,
+        width=250
+    ).pack(pady=10)
+
+def show_leaderboard():
+    leaderboard_window = ctk.CTkToplevel(root)
+
+    leaderboard_window.title("🏆 Leaderboard")
+    leaderboard_window.geometry("500x600")
+
+    ctk.CTkLabel(
+        leaderboard_window,
+        text="🏆 Global Leaderboard",
+        font=("Segoe UI", 28, "bold")
+    ).pack(pady=25)
+
+    try:
+        response = (
+            supabase.table("leaderboard")
+            .select("username, xp, level")
+            .order("xp", desc=True)
+            .limit(10)
+            .execute()
+        )
+
+        players = response.data
+
+        if not players:
+            ctk.CTkLabel(
+                leaderboard_window,
+                text="No players on the leaderboard yet!"
+            ).pack(pady=20)
+
+        for position, player in enumerate(players, start=1):
+
+            text = (
+                f"{position}. {player['username']}   "
+                f"⭐ Level {player['level']}   "
+                f"⚡ {player['xp']} XP"
+            )
+
+            ctk.CTkLabel(
+                leaderboard_window,
+                text=text,
+                font=("Segoe UI", 16)
+            ).pack(pady=10)
+
+    except Exception as error:
+        print("LEADERBOARD ERROR:", repr(error))
+
+        ctk.CTkLabel(
+            leaderboard_window,
+            text=f"Could not load leaderboard:\n{error}",
+            text_color="tomato",
+            wraplength=420
+        ).pack(pady=20)
+
+def start_loading():
+    loading_frame.place(
+        relx=0,
+        rely=0,
+        relwidth=1,
+        relheight=1
+    )
+    loading_frame.lift()
+
+    dragon_label.configure(text="🐉")
+    loading_title.configure(text="")
+    loading_tagline.configure(text="")
+    loading_bar.set(0)
+
+    app_name = "HanziQuest"
+
+    def ease_out(t):
+        return 1 - (1 - t) ** 3
+
+    # PHASE 1: Dragon flies across the title
+    reveal_steps = 70
+
+    def reveal(step=0):
+        if step <= reveal_steps:
+            progress = step / reveal_steps
+            eased = ease_out(progress)
+
+            # Start closer to the text
+            dragon_x = 0.62 - (0.29 * eased)
+
+            dragon_label.place_configure(
+                relx=dragon_x,
+                rely=0.52,
+                anchor="center"
+            )
+
+            # Keep dragon in front of text
+            dragon_label.lift()
+
+            total_letters = len(app_name)
+            
+            start_x = 0.62
+            end_x = 0.38
+            
+            distance_travelled = start_x - dragon_x
+            total_distance = start_x - end_x
+            
+            reveal_progress = distance_travelled / total_distance
+            
+            letters= round(reveal_progress * total_letters)
+            
+            letters = max(0, min(total_letters, letters))
+            
+            loading_title.configure(
+                text=app_name[-letters:] if letters > 0 else""
+            )
+
+            loading_bar.set(progress * 0.75)
+
+            root.after(
+                35,
+                lambda: reveal(step + 1)
+            )
+        else:
+            loading_title.configure(text=app_name)
+            move_dragon_up()
+
+    # PHASE 2: Dragon moves above the title
+    move_steps = 30
+
+    def move_dragon_up(step=0):
+        if step <= move_steps:
+            progress = step / move_steps
+            eased = ease_out(progress)
+
+            dragon_x = 0.38 + (0.12 * eased)
+            dragon_y = 0.52 - (0.22 * eased)
+
+            dragon_label.place_configure(
+                relx=dragon_x,
+                rely=dragon_y,
+                anchor="center"
+            )
+
+            dragon_label.lift()
+
+            loading_bar.set(
+                0.75 + progress * 0.25
+            )
+
+            root.after(
+                30,
+                lambda: move_dragon_up(step + 1)
+            )
+        else:
+            dragon_label.place_configure(
+                relx=0.5,
+                rely=0.30
+            )
+
+            loading_tagline.configure(
+                text="Learn Chinese. Level Up. Compete."
+            )
+
+            root.after(1200, finish_loading)
+
+    def finish_loading():
+        loading_frame.place_forget()
+
+        if restore_session():
+            load_progress()
+            open_flashcards()
+        else:
+            show_login()
+
+    root.after(200, reveal)
+
+def show_login():
+    root.unbind("<Return>")
+    root.unbind("<Control-n>")
+    root.unbind("<Control-h>")
+
+    auth_frame.place(
+        relx=0,
+        rely=0,
+        relwidth=1,
+        relheight=1
+    )
+
+    auth_frame.lift()
+    clear_screen()
+
+    card = ctk.CTkFrame(
+        auth_frame,
+        width=400,
+        height=450,
+        corner_radius=20
+    )
+
+    card.place(
+        relx=0.5,
+        rely=0.5,
+        anchor="center"
+    )
+
+    card.pack_propagate(False)
+
+    ctk.CTkLabel(
+        card,
+        text="Welcome Back!",
+        font=("Segoe UI", 30, "bold")
+    ).pack(pady=(35, 10))
+
+    ctk.CTkLabel(
+        card,
+        text="Log in to Chinese Flashcards",
+        text_color="lightgray"
+    ).pack(pady=(0, 25))
+
+    username = ctk.CTkEntry(
+        card,
+        placeholder_text="Email address",
+        width=300,
+        height=45
+    )
+    username.pack(pady=10)
+
+    password = ctk.CTkEntry(
+        card,
+        placeholder_text="Password",
+        show="*",
+        width=300,
+        height=45
+    )
+    password.pack(pady=10)
+
+    message = ctk.CTkLabel(card, text="")
+    message.pack(pady=5)
+
+    def login():
+        global current_user, current_user_id
+        email = username.get().strip()
+        secret = password.get()
+        
+        if not email or not secret:
+            message.configure(
+                text="Please enter your email and password",
+                text_color="tomato"
+            )
+            return
+
+        try:
+            response = supabase.auth.sign_in_with_password({
+                "email": email,
+                "password": secret
+            })
+
+            if response.session is not None:
+                current_user = response.user.email
+                current_user_id = response.user.id
+                
+                try:
+                    save_session(response.session)
+                except Exception as error:
+                     print("Could not remember login:", error)
+                load_progress() 
+                open_flashcards()
+            else:
+                message.configure(
+                    text="Unable to sign in",
+                    text_color="tomato"
+                )
+
+        except Exception as error:
+            message.configure(
+                text=f"Login failed: {error}",
+                text_color="tomato"
+            )
+            
+    ctk.CTkButton(
+        card,
+        text="Log In",
+        command=login,
+        width=300,
+        height=45
+    ).pack(pady=10)
+
+    ctk.CTkButton(
+        card,
+        text="Create an Account",
+        command=show_signup,
+        width=300,
+        height=40,
+        fg_color="#444444"
+    ).pack(pady=10)
+
+
+def show_signup():
+    clear_screen()
+
+    card = ctk.CTkFrame(
+        auth_frame,
+        width=400,
+        height=520,
+        corner_radius=20
+    )
+
+    card.place(
+        relx=0.5,
+        rely=0.5,
+        anchor="center"
+    )
+
+    card.pack_propagate(False)
+
+    ctk.CTkLabel(
+        card,
+        text="Create Account",
+        font=("Segoe UI", 30, "bold")
+    ).pack(pady=(30, 15))
+
+    username = ctk.CTkEntry(
+        card,
+        placeholder_text="Email address",
+        width=300,
+        height=45
+    )
+    username.pack(pady=10)
+
+    password = ctk.CTkEntry(
+        card,
+        placeholder_text="Create a password",
+        show="*",
+        width=300,
+        height=45
+    )
+    password.pack(pady=10)
+
+    confirm = ctk.CTkEntry(
+        card,
+        placeholder_text="Confirm password",
+        show="*",
+        width=300,
+        height=45
+    )
+    confirm.pack(pady=10)
+
+    message = ctk.CTkLabel(card, text="")
+    message.pack(pady=5)
+
+    def signup():
+        email = username.get().strip()
+        secret = password.get()
+
+        if "@" not in email or "." not in email:
+            message.configure(
+                text="Please enter a valid email address",
+                text_color="tomato"
+            )
+            return
+
+        if len(secret) < 8:
+            message.configure(
+                text="Password must be at least 8 characters",
+                text_color="tomato"
+            )
+            return
+
+        if secret != confirm.get():
+            message.configure(
+                text="Passwords do not match",
+                text_color="tomato"
+            )
+            return
+
+        try:
+            response = supabase.auth.sign_up({
+                "email": email,
+                "password": secret
+            })
+
+            if response.user is not None:
+                message.configure(
+                    text="Account registered! Check your email.",
+                    text_color="lightgreen"
+                )
+            else:
+                message.configure(
+                    text="Unable to create account",
+                    text_color="tomato"
+                )
+
+        except Exception as error:
+            message.configure(
+                text=f"Sign up failed: {error}",
+                text_color="tomato"
+            )
+
+
+
+    ctk.CTkButton(
+        card,
+        text="Sign Up",
+        command=signup,
+        width=300,
+        height=45
+    ).pack(pady=10)
+
+    ctk.CTkButton(
+        card,
+        text="Back to Login",
+        command=show_login,
+        width=300,
+        height=40,
+        fg_color="#444444"
+    ).pack(pady=10)
+    
+
+start_loading()
+
 root.mainloop()
